@@ -67,8 +67,7 @@ export default function WalletConnection() {
           projectId,
           chains: [1],
           optionalChains: [1],
-          showQrModal: true,
-          qrModalOptions: { enableMobileFullScreen: true },
+          showQrModal: false,
           methods: ["eth_accounts", "eth_requestAccounts", "eth_chainId"],
           events: ["accountsChanged", "chainChanged"],
           metadata: {
@@ -78,6 +77,7 @@ export default function WalletConnection() {
             icons: ["https://liquidity-pool-monitor-ten.vercel.app/favicon.ico"]
           }
         }) as unknown as EthereumProvider;
+        active.on?.("display_uri", (uri: unknown) => setWcUri(String(uri || "")));
         setProvider(active);
       }
       setProvider(active);
@@ -92,6 +92,7 @@ export default function WalletConnection() {
       const chain = await active.request({ method: "eth_chainId" });
       const address = accounts?.[0] || "";
       setAccount(address);
+      setWcUri("");
       setChainId(String(chain || ""));
       setMessage(address
         ? (address.toLowerCase() === EXPECTED_WALLET.toLowerCase()
@@ -108,6 +109,7 @@ export default function WalletConnection() {
   async function disconnect() {
     try { await provider?.disconnect?.(); } catch { /* local disconnect still clears the display */ }
     setAccount("");
+    setWcUri("");
     setChainId("");
     setMessage("Disconnected");
   }
@@ -130,7 +132,8 @@ export default function WalletConnection() {
       {account
         ? <button className="wallet-button secondary" onClick={disconnect}>Disconnect</button>
         : <button className="wallet-button" onClick={connect} disabled={busy}>{busy ? "Connecting…" : "Connect wallet"}</button>}
-      {wcUri ? <div className="wallet-qr"><strong>Scan with Uniswap Wallet</strong><QRCodeSVG value={wcUri} size={220} level="M" /><small>Open Uniswap Wallet on another device, tap Scan, and scan this code. Keep this page open until approval completes.</small></div> : null}\n      <p className="wallet-safety">Read-only connection: the dashboard requests account and network access only. It does not request a recovery phrase, private key, token approval, or transaction signature.</p>
+      {wcUri ? <div className="wallet-qr"><strong>Scan with Uniswap Wallet</strong><QRCodeSVG value={wcUri} size={220} level="M" /><small>Open Uniswap Wallet on another device, tap Scan, and scan this code. Keep this page open until approval completes.</small></div> : null}
+      <p className="wallet-safety">Read-only connection: the dashboard requests account and network access only. It does not request a recovery phrase, private key, token approval, or transaction signature.</p>
     </section>
   );
 }
