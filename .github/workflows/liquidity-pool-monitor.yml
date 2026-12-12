@@ -1,0 +1,34 @@
+name: Liquidity pool monitor
+
+on:
+  schedule:
+    - cron: "0 */2 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: liquidity-pool-monitor
+  cancel-in-progress: false
+
+jobs:
+  send-monitor-alert:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Trigger protected production monitor
+        env:
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+          MONITOR_URL: https://liquidity-pool-monitor-ten.vercel.app/api/monitor-cron
+        run: |
+          set -euo pipefail
+          if [ -z "${CRON_SECRET}" ]; then
+            echo "::error::Repository secret CRON_SECRET is not configured."
+            exit 1
+          fi
+          curl --fail-with-body --silent --show-error \
+            --max-time 90 \
+            --request GET \
+            --header "Authorization: Bearer ${CRON_SECRET}" \
+            "${MONITOR_URL}"
