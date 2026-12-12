@@ -77,15 +77,22 @@ export default function WalletConnection() {
             icons: ["https://liquidity-pool-monitor-ten.vercel.app/favicon.ico"]
           }
         }) as unknown as EthereumProvider;
-        active.on?.("display_uri", (uri: unknown) => setWcUri(String(uri || "")));
+        active.on?.("display_uri", (uri: unknown) => {
+          const value = String(uri || "");
+          if (value) {
+            setWcUri(value);
+            setBusy(false);
+            setMessage("QR code ready. Scan it with Uniswap Wallet on your other phone.");
+          }
+        });
         setProvider(active);
       }
       setProvider(active);
-      setMessage("Wallet selector opened. Choose Uniswap Wallet and approve the connection there. Return to this page after approval.");
+      setMessage("Starting WalletConnect pairing. Waiting for secure QR code…");
       if (active.connect) {
         await Promise.race([
           active.connect(),
-          new Promise((_, reject) => setTimeout(() => reject(new Error("Wallet approval timed out after 90 seconds. Reopen Connect wallet and approve the request in Uniswap Wallet.")), 90000))
+          new Promise((_, reject) => setTimeout(() => reject(new Error("No WalletConnect QR was generated within 30 seconds. Retry once; if it repeats, the project configuration or provider initialization needs checking.")), 90000))
         ]);
       }
       const accounts = (await active.request({ method: "eth_accounts" })) as string[];
