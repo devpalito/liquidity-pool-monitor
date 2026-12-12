@@ -80,7 +80,7 @@ export default function WalletConnection() {
       <div className="wallet-copy">
         <p className="eyebrow">WALLET CONNECTION</p>
         <h2>Uniswap Wallet</h2>
-        <p>{account ? `Address: ${shortAddress(account)} · ${chainNames[chainId] || (chainId ? `Chain ${parseInt(chainId, 16)}` : "Network unknown")}` : "Expected wallet: ${shortAddress(EXPECTED_WALLET)}. Connect and approve in Uniswap Wallet to verify ownership. No signature or transaction is requested."}</p>
+        <p>{account ? `Address: ${shortAddress(account)} · ${chainNames[chainId] || (chainId ? `Chain ${parseInt(chainId, 16)}` : "Network unknown")}` : `Expected wallet: ${shortAddress(EXPECTED_WALLET)}. Connect and approve in Uniswap Wallet to verify ownership. No signature or transaction is requested.`}</p>
         <small>{message}</small>
       </div>
       {account ? (
