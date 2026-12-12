@@ -31,47 +31,125 @@ export async function loadPools() {
   return { pools, updatedAt: new Date().toISOString(), provider: "DefiLlama" };
 }
 
+async function telegramRequest(token: string, method: string, body: BodyInit) {
+  const response = await fetch(`https://api.telegram.org/bot${token}/${method}`, {
+    method: "POST",
+    body,
+    signal: AbortSignal.timeout(20000),
+  });
+  const result = await response.json();
+  if (!response.ok || !result?.ok) {
+    throw new Error(`Telegram ${method} failed: ${result?.description || response.status}`);
+  }
+  return result.result;
+}
+
+function money(value: number) {
+  return `$${Math.round(value).toLocaleString("en-US")}`;
+}
+
 export async function sendMonitorAlert(trigger: "scheduled" | "test") {
   const token = process.env.TELEGRAM_BOT_TOKEN;
   const chatId = process.env.TELEGRAM_CHAT_ID;
   if (!token || !chatId) throw new Error("Telegram bot token or chat ID is missing");
 
   const { pools, updatedAt, provider } = await loadPools();
-  const shortlist = [...pools]
+  const shortlist = pools
     .filter((p) => p.tvlUsd >= 100000)
     .sort((a, b) => b.apy - a.apy)
-    .slice(0, 3);
+    .slice(0, 10);
 
-  const lines = shortlist.map((p, i) =>
-    `${i + 1}. ${p.project || "Unknown protocol"} / ${p.symbol || "Unknown asset"} (${p.chain || "Unknown chain"}) — APY ${p.apy.toFixed(2)}%, TVL $${Math.round(p.tvlUsd).toLocaleString("en-US")}`
-  );
-  const message = [
-    trigger === "test" ? "🧪 Liquidity Pool Monitor — TEST ALERT" : "📊 Liquidity Pool Monitor — 2-hour update",
-    `Data source: ${provider}`,
+  const chartConfig = {
+    type: "bar",
+    data: {
+      labels: shortlist.map((p) => `${p.project || "Pool"} · ${p.symbol || "Asset"}`),
+      datasets: [{
+        label: "Reported APY (%)",
+        data: shortlist.map((p) => Number(p.apy.toFixed(2))),
+        backgroundColor: "#a8ed55",
+        borderColor: "#70bd2f",
+        borderWidth: 1,
+      }],
+    },
+    options: {
+      indexAxis: "y",
+      plugins: {
+        title: { display: true, text: "Top liquidity pool APY · live provider snapshot", color: "#f4f7f2", font: { size: 20 } },
+        legend: { labels: { color: "#f4f7f2" } },
+      },
+      scales: {
+        x: { beginAtZero: true, title: { display: true, text: "APY (%)", color: "#f4f7f2" }, ticks: { color: "#d7e1d4" }, grid: { color: "#314238" } },
+        y: { ticks: { color: "#f4f7f2" }, grid: { display: false } },
+      },
+    },
+  };
+
+  const reportRows = shortlist.map((p, i) => {
+    const base = typeof p.apyBase === "number" ? p.apyBase.toFixed(2) : "n/a";
+    const reward = typeof p.apyReward === "number" ? p.apyReward.toFixed(2) : "n/a";
+    return [
+      `${i + 1}. ${p.project || "Unknown protocol"} / ${p.symbol || "Unknown asset"}`,
+      `   Chain: ${p.chain || "Unknown"} · APY: ${p.apy.toFixed(2)}%`,
+      `   Base APY: ${base}% · Reward APY: ${reward}%`,
+      `   TVL: ${money(p.tvlUsd)} · Stablecoin pool: ${p.stablecoin === true ? "Yes" : p.stablecoin === false ? "No" : "Not reported"}`,
+    ].join("\n");
+  });
+
+  const report = [
+    trigger === "test" ? "🧪 LIQUIDITY POOL MONITOR — TEST REPORT" : "📊 LIQUIDITY POOL MONITOR — LIVE 2-HOUR REPORT",
+    `Data provider: ${provider}`,
     `Pools scanned: ${pools.length}`,
-    `Updated: ${updatedAt}`,
+    `Qualified pools (TVL ≥ $100,000): ${pools.filter((p) => p.tvlUsd >= 100000).length}`,
+    `Snapshot time: ${updatedAt}`,
     "",
-    lines.length ? lines.join("\n") : "No pools met the current TVL filter.",
+    reportRows.length ? reportRows.join("\n\n") : "No pools met the current TVL filter.",
     "",
-    "Research only — APY is variable, not guaranteed. No trades were executed; all transactions remain approval-only.",
+    "DATA NOTES: APY and TVL are provider-reported snapshots, not guaranteed returns. This feed does not currently supply verified 24h volume, price, ATR, fee APR, or 30-day APY history for every pool; those metrics are not estimated or fabricated.",
+    "SAFETY: Research only. No trades executed. Every future transaction remains subject to your explicit approval.",
   ].join("\n");
 
-  const response = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ chat_id: chatId, text: message, disable_web_page_preview: true }),
-    signal: AbortSignal.timeout(15000),
-  });
-  const result = await response.json();
-  if (!response.ok || !result?.ok) {
-    console.error("Telegram delivery failed", { status: response.status, description: result?.description });
-    throw new Error(`Telegram delivery failed: ${result?.description || response.status}`);
+  let chartSent = false;
+  let photoMessageId: number | null = null;
+  let chartError: string | null = null;
+
+  if (shortlist.length) {
+    try {
+      const chartResponse = await fetch("https://quickchart.io/chart", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Accept: "image/png" },
+        body: JSON.stringify({ chart: chartConfig, width: 1200, height: 800, format: "png", backgroundColor: "#101b15", version: "4" }),
+        signal: AbortSignal.timeout(20000),
+      });
+      if (!chartResponse.ok) throw new Error(`Chart renderer returned HTTP ${chartResponse.status}`);
+      const imageBuffer = await chartResponse.arrayBuffer();
+      const form = new FormData();
+      form.append("chat_id", chatId);
+      form.append("photo", new Blob([imageBuffer], { type: "image/png" }), "liquidity-pool-apy.png");
+      form.append("caption", `📈 Live pool APY chart\n${provider} · ${shortlist.length} pools · ${updatedAt}`);
+      const photoResult = await telegramRequest(token, "sendPhoto", form);
+      chartSent = true;
+      photoMessageId = photoResult?.message_id ?? null;
+    } catch (error) {
+      chartError = error instanceof Error ? error.message : "Chart delivery failed";
+      console.error("Telegram chart delivery failed", chartError);
+    }
   }
+
+  const finalReport = chartError ? `${report}\n\n⚠️ Chart image unavailable this run: ${chartError}` : report;
+  const messageResult = await telegramRequest(token, "sendMessage", JSON.stringify({
+    chat_id: chatId,
+    text: finalReport,
+    disable_web_page_preview: true,
+  }));
+
   return {
     provider,
     poolsScanned: pools.length,
     shortlisted: shortlist.length,
     updatedAt,
-    telegramMessageId: result?.result?.message_id ?? null,
+    chartSent,
+    chartError,
+    telegramPhotoMessageId: photoMessageId,
+    telegramMessageId: messageResult?.message_id ?? null,
   };
 }
