@@ -34,6 +34,7 @@ export async function loadPools() {
 async function telegramRequest(token: string, method: string, body: BodyInit) {
   const response = await fetch(`https://api.telegram.org/bot${token}/${method}`, {
     method: "POST",
+    headers: typeof body === "string" ? { "Content-Type": "application/json" } : undefined,
     body,
     signal: AbortSignal.timeout(20000),
   });
