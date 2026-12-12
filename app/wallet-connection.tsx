@@ -5,7 +5,6 @@ import { QRCodeSVG } from "qrcode.react";
 
 type EthereumProvider = {
   request: (args: { method: string; params?: unknown[] }) => Promise<unknown>;
-  enable?: () => Promise<string[]>;
   connect?: () => Promise<void>;
   disconnect?: () => Promise<void>;
   on?: (event: string, listener: (...args: unknown[]) => void) => void;
@@ -36,32 +35,33 @@ export default function WalletConnection() {
     const onAccounts = (value: unknown) => {
       const accounts = Array.isArray(value) ? value as string[] : [];
       setAccount(accounts[0] || "");
-      if (!accounts[0]) setMessage("Wallet disconnected");
-      else setMessage(accounts[0].toLowerCase() === EXPECTED_WALLET.toLowerCase()
-        ? "Connected · address matches · read-only"
-        : "Connected, but this is not the expected wallet address.");
+      setMessage(!accounts[0] ? "Wallet disconnected" :
+        accounts[0].toLowerCase() === EXPECTED_WALLET.toLowerCase()
+          ? "Connected · address matches · read-only"
+          : "Connected, but this is not the expected wallet address.");
     };
     const onChain = (value: unknown) => setChainId(String(value));
+    const onDisconnect = () => { setAccount(""); setChainId(""); setMessage("Wallet disconnected"); };
     active.on?.("accountsChanged", onAccounts);
     active.on?.("chainChanged", onChain);
-    active.on?.("disconnect", () => { setAccount(""); setChainId(""); setMessage("Wallet disconnected"); });
+    active.on?.("disconnect", onDisconnect);
     return () => {
       active.removeListener?.("accountsChanged", onAccounts);
       active.removeListener?.("chainChanged", onChain);
+      active.removeListener?.("disconnect", onDisconnect);
     };
   }, [provider]);
 
   async function connect() {
     setBusy(true);
+    setWcUri("");
     setMessage("Opening secure wallet connection…");
     try {
       let active = window.ethereum;
+      const injected = Boolean(active);
       if (!active) {
         const projectId = process.env.NEXT_PUBLIC_WALLETCONNECT_PROJECT_ID;
-        if (!projectId) {
-          setMessage("WalletConnect is ready to configure, but the app's WalletConnect Project ID is missing. Add NEXT_PUBLIC_WALLETCONNECT_PROJECT_ID in Vercel.");
-          return;
-        }
+        if (!projectId) throw new Error("WalletConnect Project ID is missing from the production build.");
         const { EthereumProvider } = await import("@walletconnect/ethereum-provider");
         active = await EthereumProvider.init({
           projectId,
@@ -81,36 +81,49 @@ export default function WalletConnection() {
           const value = String(uri || "");
           if (value) {
             setWcUri(value);
-            setBusy(false);
             setMessage("QR code ready. Scan it with Uniswap Wallet on your other phone.");
           }
         });
         setProvider(active);
       }
-      setProvider(active);
-      setMessage("Starting WalletConnect pairing. Waiting for secure QR code…");
-      if (active.connect) {
-        await Promise.race([
-          active.connect(),
-          new Promise((_, reject) => setTimeout(() => reject(new Error("No WalletConnect QR was generated within 30 seconds. Retry once; if it repeats, check the WalletConnect project configuration and allowed domains.")), 90000))
-        ]);
+
+      if (injected) {
+        setMessage("Requesting account access from your wallet…");
+        const accounts = await active!.request({ method: "eth_requestAccounts" }) as string[];
+        const chain = await active!.request({ method: "eth_chainId" });
+        finishConnection(accounts, chain);
+        return;
       }
-      const accounts = (await active.request({ method: "eth_accounts" })) as string[];
-      const chain = await active.request({ method: "eth_chainId" });
-      const address = accounts?.[0] || "";
-      setAccount(address);
-      setWcUri("");
-      setChainId(String(chain || ""));
-      setMessage(address
-        ? (address.toLowerCase() === EXPECTED_WALLET.toLowerCase()
-          ? "Connected · address matches · read-only"
-          : "Connected, but this is not the expected wallet address. Check the selected account in Uniswap Wallet.")
-        : "No account was returned. Approve the connection in your wallet.");
+
+      setMessage("Starting WalletConnect pairing. Waiting for secure QR code…");
+      if (!active!.connect) throw new Error("WalletConnect provider does not support pairing. Check the deployed WalletConnect SDK.");
+      await Promise.race([
+        active!.connect(),
+        new Promise<never>((_, reject) => setTimeout(
+          () => reject(new Error("No WalletConnect pairing URI arrived within 45 seconds. Check the project's allowed website origins and try again.")),
+          45000
+        ))
+      ]);
+      const accounts = await active!.request({ method: "eth_accounts" }) as string[];
+      const chain = await active!.request({ method: "eth_chainId" });
+      finishConnection(accounts, chain);
     } catch (error) {
-      setMessage(error instanceof Error ? `Connection issue: ${error.message}` : "Wallet connection was cancelled or failed. Close the wallet selector and try again.");
+      setMessage(error instanceof Error ? `Connection issue: ${error.message}` : "Wallet connection failed. Close the wallet and try again.");
     } finally {
       setBusy(false);
     }
+  }
+
+  function finishConnection(accounts: string[], chain: unknown) {
+    const address = accounts?.[0] || "";
+    setAccount(address);
+    setWcUri("");
+    setChainId(String(chain || ""));
+    setMessage(address
+      ? address.toLowerCase() === EXPECTED_WALLET.toLowerCase()
+        ? "Connected · address matches · read-only"
+        : "Connected, but this is not the expected wallet address. Check the selected account."
+      : "No account returned. Approve the connection in your wallet.");
   }
 
   async function disconnect() {
