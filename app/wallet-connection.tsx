@@ -63,6 +63,7 @@ export default function WalletConnection() {
         const { EthereumProvider } = await import("@walletconnect/ethereum-provider");
         active = await EthereumProvider.init({
           projectId,
+          chains: [1],
           optionalChains: [1],
           showQrModal: true,
           qrModalOptions: { enableMobileFullScreen: true },
@@ -79,7 +80,12 @@ export default function WalletConnection() {
       }
       setProvider(active);
       setMessage("Wallet selector opened. Choose Uniswap Wallet and approve the connection there. Return to this page after approval.");
-      if (active.connect) await active.connect();
+      if (active.connect) {
+        await Promise.race([
+          active.connect(),
+          new Promise((_, reject) => setTimeout(() => reject(new Error("Wallet approval timed out after 90 seconds. Reopen Connect wallet and approve the request in Uniswap Wallet.")), 90000))
+        ]);
+      }
       const accounts = (await active.request({ method: "eth_accounts" })) as string[];
       const chain = await active.request({ method: "eth_chainId" });
       const address = accounts?.[0] || "";
@@ -91,7 +97,7 @@ export default function WalletConnection() {
           : "Connected, but this is not the expected wallet address. Check the selected account in Uniswap Wallet.")
         : "No account was returned. Approve the connection in your wallet.");
     } catch (error) {
-      setMessage(error instanceof Error ? `Connection failed: ${error.message}` : "Wallet connection was cancelled or failed. Close the wallet selector and try again.");
+      setMessage(error instanceof Error ? `Connection issue: ${error.message}` : "Wallet connection was cancelled or failed. Close the wallet selector and try again.");
     } finally {
       setBusy(false);
     }
