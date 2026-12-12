@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { QRCodeSVG } from "qrcode.react";
 
 type EthereumProvider = {
   request: (args: { method: string; params?: unknown[] }) => Promise<unknown>;
@@ -27,6 +28,7 @@ export default function WalletConnection() {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("Not connected");
   const [provider, setProvider] = useState<EthereumProvider | null>(null);
+  const [wcUri, setWcUri] = useState("");
 
   useEffect(() => {
     const active = provider || window.ethereum;
@@ -128,7 +130,7 @@ export default function WalletConnection() {
       {account
         ? <button className="wallet-button secondary" onClick={disconnect}>Disconnect</button>
         : <button className="wallet-button" onClick={connect} disabled={busy}>{busy ? "Connecting…" : "Connect wallet"}</button>}
-      <p className="wallet-safety">Read-only connection: the dashboard requests account and network access only. It does not request a recovery phrase, private key, token approval, or transaction signature.</p>
+      {wcUri ? <div className="wallet-qr"><strong>Scan with Uniswap Wallet</strong><QRCodeSVG value={wcUri} size={220} level="M" /><small>Open Uniswap Wallet on another device, tap Scan, and scan this code. Keep this page open until approval completes.</small></div> : null}\n      <p className="wallet-safety">Read-only connection: the dashboard requests account and network access only. It does not request a recovery phrase, private key, token approval, or transaction signature.</p>
     </section>
   );
 }
