@@ -13,7 +13,8 @@
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
     "@walletconnect/ethereum-provider": "^2.26.1",
-    "@walletconnect/modal": "^2.7.0"
+    "@walletconnect/modal": "^2.7.0",
+    "qrcode.react": "^4.2.0"
   },
   "devDependencies": {
     "@types/node": "^22.13.10",
