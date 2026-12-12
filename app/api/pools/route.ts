@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 
-export const revalidate = 300;
+export const dynamic = "force-dynamic";
 
 export async function GET() {
   const endpoint = process.env.MARKET_DATA_API_URL || "https://yields.llama.fi/pools";
