@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { sendMonitorAlert } from "@/lib/monitor";
+import { sendResearchTelegram } from "@/lib/research-alert";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -12,8 +13,10 @@ export async function GET(request: Request) {
 
   try {
     const result = await sendMonitorAlert("scheduled");
+    const research = await sendResearchTelegram();
     console.log("Liquidity pool scheduled alert sent", result);
-    return NextResponse.json({ ok: true, ...result });
+    console.log("Candlestick research report delivered", research);
+    return NextResponse.json({ ok: true, ...result, research });
   } catch (error) {
     console.error("Liquidity pool scheduled alert failed", error);
     return NextResponse.json(
