@@ -35,11 +35,15 @@ async function candlesFor(network: string,address: string): Promise<Candle[]> {
     .filter((x:Candle)=>[x.time,x.open,x.high,x.low,x.close,x.volume].every(Number.isFinite)).reverse();
 }
 export async function buildResearch() {
-  const outcomes=await Promise.all(NETWORKS.map(async ([id,label])=>{
+  // Public API rate limits require rotating network batches.
+  const batch = Math.floor(Date.now() / (2 * 60 * 60 * 1000)) % 2;
+  const selected = batch === 0 ? NETWORKS.slice(0,7) : NETWORKS.slice(7);
+  const outcomes:any[] = [];
+  for (const [id,label] of selected) {
     try {
       const json=await getJson(`${BASE}/networks/${id}/pools?sort=h24_volume_usd_desc&page=1`);
       const rows=Array.isArray(json?.data)?json.data:[];
-      return rows.slice(0,12).map((row: any)=>{
+      outcomes.push(rows.slice(0,12).map((row: any)=>{
         const a=row.attributes||{};
         const fee=num(a.pool_fee_percentage);
         const tvl=num(a.reserve_in_usd)||0;
@@ -47,29 +51,27 @@ export async function buildResearch() {
         const feeApr=fee!==null&&tvl>0?volume*(fee/100)*365/tvl*100:null;
         const buys=num(a.transactions?.h24?.buys)||0;
         const sells=num(a.transactions?.h24?.sells)||0;
-        const address=String(a.address||a.pool_address||"");
-        const base=a.base_token_price_usd;
+        const address=String(a.address||a.pool_address||``);
         const warnings:string[]=[];
-        if(tvl<100000) warnings.push("TVL below $100k research threshold");
-        if(fee===null) warnings.push("Pool fee not reported; fee APR omitted");
-        if(!a.pool_created_at) warnings.push("Pool age unavailable");
-        return {network:label,networkId:id,dex:String(a.dex_id||"Unknown DEX"),name:String(a.name||"Unknown pool"),address,
-          base:String(a.base_token_symbol||"BASE"),quote:String(a.quote_token_symbol||"QUOTE"),
-          baseAddress:String(a.base_token_address||""),quoteAddress:String(a.quote_token_address||""),
-          priceUsd:num(base)||num(a.base_token_price_usd)||0,tvlUsd:tvl,volume24hUsd:volume,feePct:fee,
-          feeAprPct:feeApr,buys24h:buys,sells24h:sells,createdAt:a.pool_created_at||null,
+        if(tvl<100000) warnings.push(`TVL below $100k research threshold`);
+        if(fee===null) warnings.push(`Pool fee not reported; fee APR omitted`);
+        if(!a.pool_created_at) warnings.push(`Pool age unavailable`);
+        return {network:label,networkId:id,dex:String(a.dex_id||`Unknown DEX`),name:String(a.name||`Unknown pool`),address,
+          base:String(a.base_token_symbol||`BASE`),quote:String(a.quote_token_symbol||`QUOTE`),
+          baseAddress:String(a.base_token_address||``),quoteAddress:String(a.quote_token_address||``),
+          priceUsd:num(a.base_token_price_usd)||0,tvlUsd:tvl,volume24hUsd:volume,feePct:fee,feeAprPct:feeApr,buys24h:buys,sells24h:sells,createdAt:a.pool_created_at||null,
           candles:[] as Candle[],atr14:null as number|null,rangeLow:null as number|null,rangeHigh:null as number|null,
-          contractStatus:"DEX pool address observed; factory verification pending" as const,
-          score:0,warnings};
-      });
-    } catch(e) { return [{network:label,networkId:id,error:e instanceof Error?e.message:"Provider unavailable"}]; }
-  }));
+          contractStatus:`DEX pool address observed; factory verification pending` as const,score:0,warnings};
+      }));
+    } catch(e) { outcomes.push({network:label,networkId:id,error:e instanceof Error?e.message:`Provider unavailable`}); }
+  }
+
   const all=outcomes.flat().filter((x:any)=>!x.error) as ResearchPool[];
   const qualified=all.filter(p=>p.address&&p.tvlUsd>=100000&&p.volume24hUsd>0)
     .sort((a,b)=>(b.feeAprPct??0)-(a.feeAprPct??0)||b.volume24hUsd-a.volume24hUsd)
     .slice(0,12);
   // Respect GeckoTerminal's public rate limit: request candles only for the top five candidates.
-  for(const p of qualified.slice(0,5)) {
+  for(const p of qualified.slice(0,2)) {
     try {
       p.candles=await candlesFor(p.networkId,p.address);
       p.atr14=calcAtr(p.candles);
@@ -91,6 +93,8 @@ export async function buildResearch() {
     generatedAt:new Date().toISOString(),
     provider:"GeckoTerminal public API (no API key required)",
     networks:NETWORKS.map(x=>({id:x[0],name:x[1]})),
+    networkBatch:batch+1,
+    networkBatchCount:2,
     pools:qualified,
     networkErrors:outcomes.flat().filter((x:any)=>x.error),
     stockWatchlist,
@@ -99,7 +103,7 @@ export async function buildResearch() {
       feeApr:"volume_24h_usd × pool_fee_percentage × 365 ÷ TVL × 100; indicative annualisation, not realised LP earnings.",
       range:"Paper review band = latest 4-hour close ± 2 × 14-period ATR. This is a monitoring band, not a guaranteed impermanent-loss hedge.",
       verification:"Pool addresses are provider-observed only. A trusted factory/issuer registry and on-chain verification are required before a contract can be labelled verified.",
-      limitations:"Public API rate limits and chain coverage vary. Stock-token contracts are intentionally withheld until matched against an official issuer registry."
+      limitations:"Public API rate limits require rotating network batches: all configured networks are covered across alternating two-hour batches (full sweep every four hours). Stock-token contracts are intentionally withheld until matched against an official issuer registry."
     }
   };
 }
