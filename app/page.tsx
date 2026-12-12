@@ -1,4 +1,5 @@
 import { loadPools } from "@/lib/monitor";
+import WalletConnection from "./wallet-connection";
 
 export const dynamic = "force-dynamic";
 
@@ -38,6 +39,8 @@ export default async function Home() {
         <h1>Monitor liquidity.<br/><em>Keep control.</em></h1>
         <p className="intro">A read-only research dashboard for comparing liquidity pools, TVL and variable APY across supported chains. No wallet is connected and no transaction can be submitted without your explicit approval.</p>
       </section>
+
+      <WalletConnection />
 
       <section className="metrics" aria-label="Monitoring configuration">
         <article className="metric"><p>Research capital</p><strong>₦500</strong><small>Configured budget</small></article>
@@ -94,7 +97,7 @@ export default async function Home() {
 
       <section className="notice">
         <strong>Safety lock enabled</strong>
-        <p>This system is read-only. It does not connect a wallet, sign transactions, or automatically reposition funds. Every future live transaction must be presented for your explicit approval. APY is variable and is not guaranteed.</p>
+        <p>This system is read-only. It does not sign transactions or automatically reposition funds. Every future live transaction must be presented for your explicit approval. APY is variable and is not guaranteed.</p>
       </section>
       <footer>Liquidity Pool Monitor <span>·</span> Approval-gated by design</footer>
     </main>
