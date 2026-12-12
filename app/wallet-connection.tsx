@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 type EthereumProvider = {
   request: (args: { method: string; params?: unknown[] }) => Promise<unknown>;
   enable?: () => Promise<string[]>;
+  connect?: () => Promise<void>;
   disconnect?: () => Promise<void>;
   on?: (event: string, listener: (...args: unknown[]) => void) => void;
   removeListener?: (event: string, listener: (...args: unknown[]) => void) => void;
@@ -64,6 +65,7 @@ export default function WalletConnection() {
           projectId,
           optionalChains: [1],
           showQrModal: true,
+          qrModalOptions: { enableMobileFullScreen: true },
           methods: ["eth_accounts", "eth_requestAccounts", "eth_chainId"],
           events: ["accountsChanged", "chainChanged"],
           metadata: {
@@ -75,9 +77,10 @@ export default function WalletConnection() {
         }) as unknown as EthereumProvider;
         setProvider(active);
       }
-      const accounts = (active.enable
-        ? await active.enable()
-        : await active.request({ method: "eth_requestAccounts" })) as string[];
+      setProvider(active);
+      setMessage("Wallet selector opened. Choose Uniswap Wallet and approve the connection there. Return to this page after approval.");
+      if (active.connect) await active.connect();
+      const accounts = (await active.request({ method: "eth_accounts" })) as string[];
       const chain = await active.request({ method: "eth_chainId" });
       const address = accounts?.[0] || "";
       setAccount(address);
@@ -88,7 +91,7 @@ export default function WalletConnection() {
           : "Connected, but this is not the expected wallet address. Check the selected account in Uniswap Wallet.")
         : "No account was returned. Approve the connection in your wallet.");
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : "Wallet connection was cancelled or failed.");
+      setMessage(error instanceof Error ? `Connection failed: ${error.message}` : "Wallet connection was cancelled or failed. Close the wallet selector and try again.");
     } finally {
       setBusy(false);
     }
