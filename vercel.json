@@ -1,0 +1,16 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "schedules": {
+    "liquidity-pool-two-hour-monitor": {
+      "schedule": "0 */2 * * *",
+      "function": "api/monitor-cron.ts",
+      "timezone": "Africa/Lagos",
+      "jitter": 15
+    }
+  },
+  "functions": {
+    "api/monitor-cron.ts": {
+      "experimentalTriggers": [{ "type": "schedule/v1beta" }]
+    }
+  }
+}
