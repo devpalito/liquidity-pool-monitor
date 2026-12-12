@@ -12,6 +12,8 @@ declare global {
   interface Window { ethereum?: EthereumProvider }
 }
 
+const EXPECTED_WALLET = "0x5b82797F666D9aAc0b69025362eA80c1e7D3D6a7";
+
 function shortAddress(address: string) {
   return address ? `${address.slice(0, 6)}…${address.slice(-4)}` : "";
 }
@@ -51,7 +53,7 @@ export default function WalletConnection() {
       const chain = await window.ethereum.request({ method: "eth_chainId" });
       setAccount(accounts?.[0] || "");
       setChainId(String(chain || ""));
-      setMessage(accounts?.[0] ? "Connected · read-only" : "No account selected");
+      setMessage(accounts?.[0] ? (accounts[0].toLowerCase() === EXPECTED_WALLET.toLowerCase() ? "Connected · address matches · read-only" : "Connected, but this is not the wallet address you provided.") : "No account selected");
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "Wallet connection was cancelled or failed.");
     } finally {
@@ -78,7 +80,7 @@ export default function WalletConnection() {
       <div className="wallet-copy">
         <p className="eyebrow">WALLET CONNECTION</p>
         <h2>Uniswap Wallet</h2>
-        <p>{account ? `Address: ${shortAddress(account)} · ${chainNames[chainId] || (chainId ? `Chain ${parseInt(chainId, 16)}` : "Network unknown")}` : "Connect to read your public wallet address. No signature or transaction is requested."}</p>
+        <p>{account ? `Address: ${shortAddress(account)} · ${chainNames[chainId] || (chainId ? `Chain ${parseInt(chainId, 16)}` : "Network unknown")}` : "Expected wallet: ${shortAddress(EXPECTED_WALLET)}. Connect and approve in Uniswap Wallet to verify ownership. No signature or transaction is requested."}</p>
         <small>{message}</small>
       </div>
       {account ? (
@@ -86,7 +88,7 @@ export default function WalletConnection() {
       ) : (
         <button className="wallet-button" onClick={connect} disabled={busy}>{busy ? "Connecting…" : "Connect wallet"}</button>
       )}
-      <p className="wallet-safety">Read-only connection. This dashboard never requests your recovery phrase, private key, token approval, or transaction signature.</p>
+      <p className="wallet-safety">Expected address is checked against the connected account. This does not prove control until you approve connection in your wallet. Read-only: no recovery phrase, private key, token approval, or transaction signature is requested.</p>
     </section>
   );
 }
