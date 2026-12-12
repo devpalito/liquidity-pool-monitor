@@ -40,6 +40,8 @@ export default async function Home() {
         <p className="intro">A read-only research dashboard for comparing liquidity pools, TVL and variable APY across supported chains. No wallet is connected and no transaction can be submitted without your explicit approval.</p>
       </section>
 
+      <div className="panel"><div className="panel-head"><div><p className="eyebrow">NEW RESEARCH WORKSPACE</p><h2>Multi-chain paper positions</h2></div><a className="wallet-button" href="/research">Open research dashboard</a></div><p className="table-note">Candlestick ranges, fee estimates, pool contract references and tokenized-stock watchlist. Research only; live trades remain approval-gated.</p></div>
+
       <WalletConnection />
 
       <section className="metrics" aria-label="Monitoring configuration">
