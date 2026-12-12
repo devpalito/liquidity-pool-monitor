@@ -92,7 +92,7 @@ export default function WalletConnection() {
       if (active.connect) {
         await Promise.race([
           active.connect(),
-          new Promise((_, reject) => setTimeout(() => reject(new Error("No WalletConnect QR was generated within 30 seconds. Retry once; if it repeats, the project configuration or provider initialization needs checking.")), 90000))
+          new Promise((_, reject) => setTimeout(() => reject(new Error("No WalletConnect QR was generated within 30 seconds. Retry once; if it repeats, check the WalletConnect project configuration and allowed domains.")), 90000))
         ]);
       }
       const accounts = (await active.request({ method: "eth_accounts" })) as string[];
