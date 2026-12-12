@@ -3,13 +3,13 @@
   "schedules": {
     "liquidity-pool-two-hour-monitor": {
       "schedule": "0 */2 * * *",
-      "function": "api/monitor-cron.ts",
+      "function": "app/api/monitor-cron/route.ts",
       "timezone": "Africa/Lagos",
       "jitter": 15
     }
   },
   "functions": {
-    "api/monitor-cron.ts": {
+    "app/api/monitor-cron/route.ts": {
       "experimentalTriggers": [{ "type": "schedule/v1beta" }]
     }
   }
