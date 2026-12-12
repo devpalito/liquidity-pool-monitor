@@ -10,6 +10,22 @@ export type PoolRecord = {
   stablecoin?: boolean;
 };
 
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+async function withRetry<T>(label: string, operation: () => Promise<T>, attempts = 3): Promise<T> {
+  let lastError: unknown;
+  for (let attempt = 1; attempt <= attempts; attempt++) {
+    try {
+      return await operation();
+    } catch (error) {
+      lastError = error;
+      console.error(`${label} attempt ${attempt}/${attempts} failed`, error);
+      if (attempt < attempts) await sleep(700 * attempt);
+    }
+  }
+  throw lastError instanceof Error ? lastError : new Error(`${label} failed after ${attempts} attempts`);
+}
+
 export async function loadPools() {
   const endpoint = process.env.MARKET_DATA_API_URL || "https://yields.llama.fi/pools";
   const response = await fetch(endpoint, {
@@ -36,7 +52,7 @@ async function telegramRequest(token: string, method: string, body: BodyInit) {
     method: "POST",
     headers: typeof body === "string" ? { "Content-Type": "application/json" } : undefined,
     body,
-    signal: AbortSignal.timeout(20000),
+    signal: AbortSignal.timeout(25000),
   });
   const result = await response.json();
   if (!response.ok || !result?.ok) {
@@ -49,6 +65,31 @@ function money(value: number) {
   return `$${Math.round(value).toLocaleString("en-US")}`;
 }
 
+async function renderChart(chartConfig: object): Promise<ArrayBuffer> {
+  return withRetry("Chart rendering", async () => {
+    const response = await fetch("https://quickchart.io/chart", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Accept: "image/png" },
+      body: JSON.stringify({ chart: chartConfig, width: 1200, height: 800, format: "png", backgroundColor: "#101b15", version: "4" }),
+      signal: AbortSignal.timeout(25000),
+      cache: "no-store",
+    });
+    if (!response.ok) throw new Error(`Chart renderer returned HTTP ${response.status}`);
+    const type = response.headers.get("content-type") || "";
+    if (!type.includes("image/png")) {
+      const detail = (await response.text()).slice(0, 240);
+      throw new Error(`Chart renderer did not return PNG (content-type: ${type || "missing"}): ${detail}`);
+    }
+    const bytes = await response.arrayBuffer();
+    const signature = new Uint8Array(bytes.slice(0, 8));
+    const pngSignature = [137, 80, 78, 71, 13, 10, 26, 10];
+    if (bytes.byteLength < 1000 || !pngSignature.every((byte, i) => signature[i] === byte)) {
+      throw new Error("Chart renderer returned an invalid or empty PNG");
+    }
+    return bytes;
+  });
+}
+
 export async function sendMonitorAlert(trigger: "scheduled" | "test") {
   const token = process.env.TELEGRAM_BOT_TOKEN;
   const chatId = process.env.TELEGRAM_CHAT_ID;
@@ -59,6 +100,7 @@ export async function sendMonitorAlert(trigger: "scheduled" | "test") {
     .filter((p) => p.tvlUsd >= 100000)
     .sort((a, b) => b.apy - a.apy)
     .slice(0, 10);
+  if (!shortlist.length) throw new Error("No pools meet the $100,000 TVL threshold; refusing to send an incomplete chart report.");
 
   const chartConfig = {
     type: "bar",
@@ -86,12 +128,12 @@ export async function sendMonitorAlert(trigger: "scheduled" | "test") {
   };
 
   const reportRows = shortlist.map((p, i) => {
-    const base = typeof p.apyBase === "number" ? p.apyBase.toFixed(2) : "n/a";
-    const reward = typeof p.apyReward === "number" ? p.apyReward.toFixed(2) : "n/a";
+    const base = typeof p.apyBase === "number" ? `${p.apyBase.toFixed(2)}%` : "not reported";
+    const reward = typeof p.apyReward === "number" ? `${p.apyReward.toFixed(2)}%` : "not reported";
     return [
       `${i + 1}. ${p.project || "Unknown protocol"} / ${p.symbol || "Unknown asset"}`,
       `   Chain: ${p.chain || "Unknown"} · APY: ${p.apy.toFixed(2)}%`,
-      `   Base APY: ${base}% · Reward APY: ${reward}%`,
+      `   Base APY: ${base} · Reward APY: ${reward}`,
       `   TVL: ${money(p.tvlUsd)} · Stablecoin pool: ${p.stablecoin === true ? "Yes" : p.stablecoin === false ? "No" : "Not reported"}`,
     ].join("\n");
   });
@@ -103,54 +145,39 @@ export async function sendMonitorAlert(trigger: "scheduled" | "test") {
     `Qualified pools (TVL ≥ $100,000): ${pools.filter((p) => p.tvlUsd >= 100000).length}`,
     `Snapshot time: ${updatedAt}`,
     "",
-    reportRows.length ? reportRows.join("\n\n") : "No pools met the current TVL filter.",
+    reportRows.join("\n\n"),
     "",
-    "DATA NOTES: APY and TVL are provider-reported snapshots, not guaranteed returns. This feed does not currently supply verified 24h volume, price, ATR, fee APR, or 30-day APY history for every pool; those metrics are not estimated or fabricated.",
+    "DATA NOTES: APY and TVL are provider-reported snapshots, not guaranteed returns. The current feed does not provide verified 24h volume, price, ATR, fee APR, or 30-day APY history for every pool; those metrics are not fabricated.",
     "SAFETY: Research only. No trades executed. Every future transaction remains subject to your explicit approval.",
   ].join("\n");
 
-  let chartSent = false;
-  let photoMessageId: number | null = null;
-  let chartError: string | null = null;
+  // Both deliveries are mandatory: fail the run if the chart cannot be sent.
+  const chartBytes = await renderChart(chartConfig);
+  const photoResult = await withRetry("Telegram sendPhoto", async () => {
+    const form = new FormData();
+    form.append("chat_id", chatId);
+    form.append("photo", new Blob([chartBytes], { type: "image/png" }), "liquidity-pool-apy.png");
+    form.append("caption", `📈 ${trigger === "test" ? "TEST" : "LIVE"} pool APY chart\n${provider} · ${shortlist.length} pools · ${updatedAt}`);
+    return telegramRequest(token, "sendPhoto", form);
+  });
 
-  if (shortlist.length) {
-    try {
-      const chartResponse = await fetch("https://quickchart.io/chart", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", Accept: "image/png" },
-        body: JSON.stringify({ chart: chartConfig, width: 1200, height: 800, format: "png", backgroundColor: "#101b15", version: "4" }),
-        signal: AbortSignal.timeout(20000),
-      });
-      if (!chartResponse.ok) throw new Error(`Chart renderer returned HTTP ${chartResponse.status}`);
-      const imageBuffer = await chartResponse.arrayBuffer();
-      const form = new FormData();
-      form.append("chat_id", chatId);
-      form.append("photo", new Blob([imageBuffer], { type: "image/png" }), "liquidity-pool-apy.png");
-      form.append("caption", `📈 Live pool APY chart\n${provider} · ${shortlist.length} pools · ${updatedAt}`);
-      const photoResult = await telegramRequest(token, "sendPhoto", form);
-      chartSent = true;
-      photoMessageId = photoResult?.message_id ?? null;
-    } catch (error) {
-      chartError = error instanceof Error ? error.message : "Chart delivery failed";
-      console.error("Telegram chart delivery failed", chartError);
-    }
-  }
+  const messageResult = await withRetry("Telegram sendMessage", async () =>
+    telegramRequest(token, "sendMessage", JSON.stringify({
+      chat_id: chatId,
+      text: report,
+      disable_web_page_preview: true,
+    }))
+  );
 
-  const finalReport = chartError ? `${report}\n\n⚠️ Chart image unavailable this run: ${chartError}` : report;
-  const messageResult = await telegramRequest(token, "sendMessage", JSON.stringify({
-    chat_id: chatId,
-    text: finalReport,
-    disable_web_page_preview: true,
-  }));
-
-  return {
+  const result = {
     provider,
     poolsScanned: pools.length,
     shortlisted: shortlist.length,
     updatedAt,
-    chartSent,
-    chartError,
-    telegramPhotoMessageId: photoMessageId,
+    chartSent: true,
+    telegramPhotoMessageId: photoResult?.message_id ?? null,
     telegramMessageId: messageResult?.message_id ?? null,
   };
+  console.log("Liquidity pool chart and text report delivered", result);
+  return result;
 }
